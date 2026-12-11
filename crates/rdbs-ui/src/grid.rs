@@ -47,6 +47,8 @@ pub struct GridState {
     pub active: bool,
     /// Column widths fitted to the content, for the result identified by the key.
     widths: Option<(u64, Vec<f32>)>,
+    /// Vertical offset set with the grid's own scroll bar, applied on the next frame.
+    scroll_to: Option<f32>,
 }
 
 /// Identity of a result's shape: columns and row count.
@@ -276,6 +278,107 @@ fn edit_text(shown: &Shown<'_>) -> String {
 }
 
 /// Shows `rs` as a grid. `id` must be unique per grid. Pass `edit` to allow editing.
+/// Solid scroll bars that always show, for result grids.
+fn grid_scroll_style() -> egui::style::ScrollStyle {
+    egui::style::ScrollStyle {
+        bar_width: 12.0,
+        bar_inner_margin: 2.0,
+        ..egui::style::ScrollStyle::solid()
+    }
+}
+
+/// Width of the grid's vertical scroll bar column (bar plus its margin).
+const V_BAR_WIDTH: f32 = 14.0;
+
+/// The table's vertical scroll bar, drawn in the column right of the visible grid. Dragging
+/// the handle, clicking the track (a page at a time) and the wheel over it move the table on
+/// the next frame through [`GridState::scroll_to`].
+fn vertical_bar(
+    ui: &mut Ui,
+    id: egui::Id,
+    full: egui::Rect,
+    body: &egui::scroll_area::ScrollAreaOutput<()>,
+    state: &mut GridState,
+) {
+    let view = body.inner_rect;
+    let column = full.with_min_x(full.max.x - V_BAR_WIDTH);
+    let track = egui::Rect::from_x_y_ranges(column.x_range(), view.y_range());
+    let painter = ui.painter_at(column);
+    // Beside the header, then the track, then the corner beside the horizontal bar.
+    painter.rect_filled(column.with_max_y(track.min.y), 0, color::surface());
+    painter.rect_filled(
+        column.with_min_y(track.max.y),
+        0,
+        ui.visuals().extreme_bg_color,
+    );
+    painter.rect_filled(track, 0, ui.visuals().extreme_bg_color);
+
+    let content_h = body.content_size.y;
+    let view_h = view.height();
+    let max_offset = (content_h - view_h).max(0.0);
+    if max_offset <= 0.0 || track.height() <= 0.0 {
+        return;
+    }
+    let offset = body.state.offset.y.clamp(0.0, max_offset);
+    let handle_h =
+        (view_h / content_h * track.height()).clamp(24.0_f32.min(track.height()), track.height());
+    let travel = (track.height() - handle_h).max(1.0);
+    let handle_top = track.min.y + offset / max_offset * travel;
+    let handle = egui::Rect::from_min_size(
+        egui::pos2(track.min.x + 1.0, handle_top),
+        egui::vec2(V_BAR_WIDTH - 2.0, handle_h),
+    );
+
+    let response = ui.interact(track, id.with("v-bar"), Sense::click_and_drag());
+    let grab_id = id.with("v-bar-grab");
+    let pointer_y = response.interact_pointer_pos().map(|p| p.y);
+    let mut target = None;
+    if response.drag_started()
+        && let Some(y) = pointer_y
+    {
+        // Grabbing the handle keeps it under the pointer; grabbing the track centres it there.
+        let grab = if handle.y_range().contains(y) {
+            y - handle_top
+        } else {
+            handle_h / 2.0
+        };
+        ui.ctx().data_mut(|d| d.insert_temp(grab_id, grab));
+    }
+    if response.dragged()
+        && let Some(y) = pointer_y
+    {
+        let grab = ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(grab_id))
+            .unwrap_or(handle_h / 2.0);
+        target = Some((y - grab - track.min.y) / travel * max_offset);
+    } else if response.clicked()
+        && let Some(y) = pointer_y
+    {
+        target = Some(if y < handle_top {
+            offset - view_h
+        } else {
+            offset + view_h
+        });
+    } else if response.hovered() {
+        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+        if wheel != 0.0 {
+            target = Some(offset - wheel);
+        }
+    }
+    if let Some(y) = target {
+        state.scroll_to = Some(y.clamp(0.0, max_offset));
+        ui.ctx().request_repaint();
+    }
+
+    let fill = if response.dragged() || response.hovered() {
+        color::text_dim()
+    } else {
+        color::text_faint()
+    };
+    painter.rect_filled(handle, ui.visuals().widgets.inactive.corner_radius, fill);
+}
+
 pub fn show(
     ui: &mut Ui,
     id: egui::Id,
@@ -308,10 +411,33 @@ pub fn show(
         None => (None, None),
     };
 
+    // Solid scroll bars that stay visible, so wide results show at a glance that they scroll
+    // sideways (the default bars float and only appear on hover).
+    // Solid bars take their handle colour from the widget fills; the theme's surface fills are
+    // too close to the background to see, so the grid uses its faint text colours instead.
+    let saved_style = ui.style().clone();
+    ui.spacing_mut().scroll = grid_scroll_style();
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.bg_fill = color::text_faint();
+    widgets.hovered.bg_fill = color::text_dim();
+    widgets.active.bg_fill = color::text_dim();
+
+    // The table scrolls vertically inside the horizontal scroll area, so its own vertical bar
+    // sits at the far right of the columns and is only seen after scrolling sideways. The grid
+    // hides it and draws one at the right edge of what is visible instead.
+    let full = ui.available_rect_before_wrap();
+    let bar_w = V_BAR_WIDTH;
+    let mut grid_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(full.with_max_x(full.max.x - bar_w))
+            .layout(*ui.layout()),
+    );
+    let scroll_to = state.scroll_to.take();
     let outer = egui::ScrollArea::horizontal()
         .id_salt(id.with("h"))
         .auto_shrink(false)
-        .show(ui, |ui| {
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+        .show(&mut grid_ui, |ui| {
             // Cells touch, so their borders form one grid; text gets its own padding.
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             let mut table = TableBuilder::new(ui)
@@ -327,6 +453,11 @@ pub fn show(
                 .column(Column::exact(gutter));
             for w in &widths {
                 table = table.column(Column::initial(*w).at_least(32.0).clip(true));
+            }
+            table =
+                table.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+            if let Some(y) = scroll_to {
+                table = table.vertical_scroll_offset(y);
             }
             table
                 .header(header_height(), |mut header| {
@@ -543,8 +674,12 @@ pub fn show(
                             });
                         }
                     });
-                });
+                })
         });
+    ui.allocate_rect(full, Sense::hover());
+    vertical_bar(ui, id, full, &outer.inner, state);
+
+    ui.set_style(saved_style);
 
     // Apply mutations collected while drawing.
     if let Some(mode) = edit {
@@ -554,7 +689,7 @@ pub fn show(
     }
 
     // The grid owns Ctrl+C after a click inside it, until the user clicks elsewhere.
-    let grid_rect = outer.inner_rect;
+    let grid_rect = full;
     if clicked_inside {
         state.active = true;
     } else if ui.input(|i| {

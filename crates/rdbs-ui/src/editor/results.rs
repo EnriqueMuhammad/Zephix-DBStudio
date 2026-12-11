@@ -768,7 +768,12 @@ pub(super) fn placeholder(ui: &mut Ui, glyph: &str, title: &str, hint: &str) {
     });
 }
 
-pub(super) fn status_line(ui: &mut Ui, q: &QueryTab, session_dropped: bool) {
+pub(super) fn status_line(
+    ui: &mut Ui,
+    q: &QueryTab,
+    session_dropped: bool,
+    session: Option<&SessionInfo>,
+) {
     ui.horizontal_centered(|ui| {
         let small = |t: String, c| RichText::new(t).size(12.0).color(c);
         if session_dropped && q.run.running.is_none() {
@@ -820,6 +825,9 @@ pub(super) fn status_line(ui: &mut Ui, q: &QueryTab, session_dropped: bool) {
             ui.label(small("Ready".to_owned(), color::text_dim()));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if let Some(info) = session {
+                session_labels(ui, info);
+            }
             if let Some(r) = &q.run.selection {
                 ui.label(small(
                     format!(
@@ -831,4 +839,44 @@ pub(super) fn status_line(ui: &mut Ui, q: &QueryTab, session_dropped: bool) {
             }
         });
     });
+}
+
+/// Server, user and database of the tab, right-aligned (the layout runs right to left).
+fn session_labels(ui: &mut Ui, info: &SessionInfo) {
+    let small = |t: String| RichText::new(t).size(12.0).color(color::text_dim());
+    let sep = |ui: &mut Ui| {
+        ui.label(RichText::new("·").size(12.0).color(color::text_faint()));
+    };
+    if !info.database.is_empty() {
+        ui.label(small(format!("{}  {}", icon::DATABASE, info.database)))
+            .on_hover_text("Database");
+        sep(ui);
+    }
+    if !info.user.is_empty() {
+        ui.label(small(format!("{}  {}", icon::USER, info.user)))
+            .on_hover_text("User");
+        sep(ui);
+    }
+    let glyph = if info.tls {
+        icon::LOCK_SIMPLE
+    } else {
+        icon::HARD_DRIVES
+    };
+    let mut tip = String::from("Server");
+    if let Some(v) = &info.version {
+        tip.push_str(&format!("\n{v}"));
+    }
+    if info.tls {
+        tip.push_str("\nTLS requested");
+    }
+    if info.ssh {
+        tip.push_str("\nThrough an SSH tunnel");
+    }
+    let text = if info.ssh {
+        format!("{glyph}  {}  (SSH)", info.server)
+    } else {
+        format!("{glyph}  {}", info.server)
+    };
+    ui.label(small(text)).on_hover_text(tip);
+    ui.add_space(12.0);
 }

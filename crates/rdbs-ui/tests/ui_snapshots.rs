@@ -191,4 +191,8 @@ fn query_runs_against_the_demo_engine() {
     wait_for_label(&mut harness, "1,000 rows");
     harness.get_by_label("full_name");
     harness.get_by_label("Putri Saputra");
+    // The status line says where the statement ran.
+    harness.get_by_label_contains("localhost:5432");
+    harness.get_by_label_contains("postgres");
+    harness.get_by_label_contains("app_dev");
 }
