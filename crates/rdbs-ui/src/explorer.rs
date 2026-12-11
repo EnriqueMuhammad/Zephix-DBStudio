@@ -351,9 +351,10 @@ fn ordered_objects<'a>(
         |o: &DbObject| o.kind == ObjectKind::Database && profile.is_initial_database(&o.name);
     let only_initial = profile.shows_only_initial_database() && objects.iter().any(is_initial);
     let initial = objects.iter().filter(move |o| is_initial(o));
-    let rest = objects
-        .iter()
-        .filter(move |o| !is_initial(o) && !(only_initial && o.kind == ObjectKind::Database));
+    let rest = objects.iter().filter(move |o| {
+        let hidden = only_initial && o.kind == ObjectKind::Database;
+        !is_initial(o) && !hidden
+    });
     initial.chain(rest)
 }
 
