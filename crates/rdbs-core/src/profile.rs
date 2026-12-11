@@ -298,6 +298,9 @@ pub struct ConnectionProfile {
     pub port: u16,
     /// Initial database; empty means server default.
     pub database: String,
+    /// Show only the initial database in the explorer, hiding the server's other databases.
+    #[serde(default)]
+    pub hide_other_databases: bool,
     /// Login user name.
     pub username: String,
     /// Whether a password should be fetched from the credential store.
@@ -327,6 +330,7 @@ impl ConnectionProfile {
             host,
             port: kind.default_port().unwrap_or(0),
             database: String::new(),
+            hide_other_databases: false,
             username,
             save_password: true,
             ssl_mode: SslMode::default(),
@@ -355,6 +359,19 @@ impl ConnectionProfile {
     /// is a separate session, matching how the worker opens connections.
     pub fn session_database(&self, database: Option<String>) -> Option<String> {
         database.filter(|db| !db.is_empty() && *db != self.database)
+    }
+
+    /// Whether the explorer lists only the initial database (the option is set and there is
+    /// an initial database to keep).
+    pub fn shows_only_initial_database(&self) -> bool {
+        self.hide_other_databases && !self.database.trim().is_empty()
+    }
+
+    /// Whether `name` is this profile's initial database (case-insensitive, as servers fold
+    /// case differently).
+    pub fn is_initial_database(&self, name: &str) -> bool {
+        let initial = self.database.trim();
+        !initial.is_empty() && name.eq_ignore_ascii_case(initial)
     }
 
     /// `host:port/database` summary for tooltips and status bars.

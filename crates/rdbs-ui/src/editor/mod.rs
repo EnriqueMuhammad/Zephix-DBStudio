@@ -61,7 +61,9 @@ pub fn show(ui: &mut Ui, q: &mut QueryTab, cx: &mut TabContext<'_>) {
                 .fill(color::panel())
                 .inner_margin(Margin::symmetric(8, 0)),
         )
-        .show(ui, |ui| status_line(ui, q, session_dropped));
+        .show(ui, |ui| {
+            status_line(ui, q, session_dropped, session_info(q, cx).as_ref());
+        });
 
     if data_tab {
         egui::CentralPanel::no_frame().show(ui, |ui| results(ui, q, cx));
@@ -82,6 +84,53 @@ pub fn show(ui: &mut Ui, q: &mut QueryTab, cx: &mut TabContext<'_>) {
 fn tab_session_key(q: &QueryTab, cx: &TabContext<'_>) -> Option<Option<String>> {
     let profile = q.profile_id.and_then(|id| cx.profile(id))?;
     Some(profile.session_database(q.database.clone()))
+}
+
+/// Where a tab's statements run, for the status line.
+pub(super) struct SessionInfo {
+    /// `host:port`, or the file name for SQLite.
+    server: String,
+    /// Server version, when connected.
+    version: Option<String>,
+    /// Whether the connection asks for TLS.
+    tls: bool,
+    /// Whether the connection goes through an SSH tunnel.
+    ssh: bool,
+    /// Login user (empty when the engine has none).
+    user: String,
+    /// Database the tab runs in (empty when the server default is used).
+    database: String,
+}
+
+fn session_info(q: &QueryTab, cx: &TabContext<'_>) -> Option<SessionInfo> {
+    let profile = q.profile_id.and_then(|id| cx.profile(id))?;
+    let conn = cx.connections.get(&profile.id);
+    let server = if profile.kind.is_networked() {
+        format!("{}:{}", profile.host, profile.port)
+    } else {
+        std::path::Path::new(&profile.host).file_name().map_or_else(
+            || profile.host.clone(),
+            |f| f.to_string_lossy().into_owned(),
+        )
+    };
+    let version = match conn.map(|c| &c.status) {
+        Some(ConnStatus::Connected { server_version, .. }) => Some(server_version.clone()),
+        _ => None,
+    };
+    let database = q
+        .database
+        .clone()
+        .filter(|d| !d.is_empty())
+        .or_else(|| conn.and_then(|c| c.default_database.clone()))
+        .unwrap_or_else(|| profile.database.clone());
+    Some(SessionInfo {
+        server,
+        version,
+        tls: profile.kind.is_networked() && profile.ssl_mode != rdbs_core::SslMode::Disable,
+        ssh: profile.ssh.is_some(),
+        user: profile.username.clone(),
+        database,
+    })
 }
 
 fn tab_session_dropped(q: &QueryTab, cx: &TabContext<'_>) -> bool {

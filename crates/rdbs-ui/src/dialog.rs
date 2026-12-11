@@ -299,7 +299,24 @@ impl ConnectionDialog {
                         _ => ("Initial database", "server default"),
                     };
                     ui.label(db_label);
-                    changed |= field(ui, &mut self.draft.database, db_hint, None);
+                    let lists_databases =
+                        !matches!(self.draft.kind, DatabaseKind::Oracle | DatabaseKind::Redis);
+                    if lists_databases {
+                        ui.vertical(|ui| {
+                            changed |= field(ui, &mut self.draft.database, db_hint, None);
+                            let has_initial = !self.draft.database.trim().is_empty();
+                            ui.add_enabled(
+                                has_initial,
+                                egui::Checkbox::new(
+                                    &mut self.draft.hide_other_databases,
+                                    "Show only this database in the explorer",
+                                ),
+                            )
+                            .on_disabled_hover_text("Enter an initial database first");
+                        });
+                    } else {
+                        changed |= field(ui, &mut self.draft.database, db_hint, None);
+                    }
                     ui.end_row();
 
                     ui.label("User name");
@@ -673,4 +690,50 @@ fn coming_soon(ui: &mut Ui, glyph: &str, title: &str, text: &str) {
         ui.label(RichText::new(title).strong());
         ui.add(egui::Label::new(RichText::new(text).color(color::text_dim())).wrap());
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    const ONLY_THIS: &str = "Show only this database in the explorer";
+
+    fn harness(profile: ConnectionProfile) -> egui_kittest::Harness<'static> {
+        let mut dialog = ConnectionDialog::edit(&profile);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(Vec2::new(1000.0, 700.0))
+            .build_ui(move |ui| {
+                dialog.show(ui.ctx());
+            });
+        harness.run();
+        harness
+    }
+
+    #[test]
+    fn hiding_other_databases_needs_an_initial_database() {
+        let mut profile = ConnectionProfile::new(DatabaseKind::PostgreSql);
+        profile.name = "Plant Maintenance".into();
+        assert!(
+            harness(profile.clone())
+                .get_by_label(ONLY_THIS)
+                .accesskit_node()
+                .is_disabled()
+        );
+
+        profile.database = "plant_maintenance".into();
+        assert!(
+            !harness(profile)
+                .get_by_label(ONLY_THIS)
+                .accesskit_node()
+                .is_disabled()
+        );
+    }
+
+    #[test]
+    fn redis_has_no_database_list_to_hide() {
+        let mut profile = ConnectionProfile::new(DatabaseKind::Redis);
+        profile.name = "Cache".into();
+        assert!(harness(profile).query_by_label(ONLY_THIS).is_none());
+    }
 }

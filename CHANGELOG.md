@@ -3,6 +3,23 @@
 All notable changes to Zephix. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## 0.5.1 - 2026-12-11
+
+### Added
+
+- **Show only this database in the explorer** (connection dialog, under Initial database)
+  hides the server's other databases and lists only the initial one. If the server does not
+  list that name, nothing is hidden.
+- The status line under a query tab shows where its statements run: server (`host:port`, or
+  the file name for SQLite), user and database. Hover the server for its version, TLS and SSH.
+
+### Changed
+
+- The connection's initial database is listed first in the explorer, above the other
+  databases.
+- Result grids show solid scroll bars that stay visible. The vertical bar sits at the right
+  edge of the visible grid, so wide results no longer hide it until scrolled sideways.
+
 ## 0.5.0 - 2026-11-19
 
 ### Added

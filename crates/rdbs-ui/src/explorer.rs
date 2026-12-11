@@ -138,7 +138,10 @@ fn profile_node(
     let status = conn.map(|c| &c.status);
     let objects = conn.map_or(&[][..], |c| c.objects.as_slice());
     let name_matches = profile.name.to_lowercase().contains(needle);
-    if !needle.is_empty() && !name_matches && !objects.iter().any(|o| o.matches_filter(needle)) {
+    if !needle.is_empty()
+        && !name_matches
+        && !ordered_objects(profile, objects).any(|o| o.matches_filter(needle))
+    {
         return;
     }
 
@@ -329,12 +332,29 @@ fn profile_node(
                     color::text_faint(),
                 );
             }
-            for obj in objects {
+            for obj in ordered_objects(profile, objects) {
                 object_node(ui, state, cx.actions, obj, &key, 1, &path, needle, conn);
             }
         }
         _ => hint_row(ui, 1, "Not connected", color::text_faint()),
     }
+}
+
+/// Top-level objects of a connection in display order: the profile's initial database comes
+/// first, and the other databases are left out when the profile shows only that one (unless
+/// the server did not list it, so a misspelt name never leaves the tree empty).
+fn ordered_objects<'a>(
+    profile: &ConnectionProfile,
+    objects: &'a [DbObject],
+) -> impl Iterator<Item = &'a DbObject> {
+    let is_initial =
+        |o: &DbObject| o.kind == ObjectKind::Database && profile.is_initial_database(&o.name);
+    let only_initial = profile.shows_only_initial_database() && objects.iter().any(is_initial);
+    let initial = objects.iter().filter(move |o| is_initial(o));
+    let rest = objects
+        .iter()
+        .filter(move |o| !is_initial(o) && !(only_initial && o.kind == ObjectKind::Database));
+    initial.chain(rest)
 }
 
 fn profile_menu(
@@ -1203,6 +1223,46 @@ mod tests {
             database: database.map(str::to_owned),
             schema: None,
         }
+    }
+
+    fn databases(names: &[&str]) -> Vec<DbObject> {
+        names
+            .iter()
+            .map(|n| DbObject::new(*n, ObjectKind::Database))
+            .collect()
+    }
+
+    fn names(profile: &ConnectionProfile, objects: &[DbObject]) -> Vec<String> {
+        ordered_objects(profile, objects)
+            .map(|o| o.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_initial_database_is_listed_first() {
+        let mut profile = ConnectionProfile::new(DatabaseKind::PostgreSql);
+        profile.database = "Plant_Maintenance".into();
+        let objects = databases(&["api_docs", "kms", "plant_maintenance", "sso"]);
+        assert_eq!(
+            names(&profile, &objects),
+            ["plant_maintenance", "api_docs", "kms", "sso"]
+        );
+    }
+
+    #[test]
+    fn other_databases_can_be_hidden() {
+        let mut profile = ConnectionProfile::new(DatabaseKind::PostgreSql);
+        profile.database = "plant_maintenance".into();
+        profile.hide_other_databases = true;
+        let objects = databases(&["api_docs", "plant_maintenance", "sso"]);
+        assert_eq!(names(&profile, &objects), ["plant_maintenance"]);
+
+        // A name the server does not list hides nothing.
+        profile.database = "missing".into();
+        assert_eq!(
+            names(&profile, &objects),
+            ["api_docs", "plant_maintenance", "sso"]
+        );
     }
 
     #[test]
